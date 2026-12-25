@@ -1,0 +1,12 @@
+# Start:  docker compose up -d        (after filling .env, see .env.example)
+# Logs:   docker compose logs -f
+services:
+  tg-bridge:
+    build: .
+    image: n30-tg-bridge
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8090:8090"
+    volumes:
+      - ./data:/data

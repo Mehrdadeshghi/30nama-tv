@@ -40,3 +40,12 @@
 .ph-msg .dg{margin-top:28px;max-width:1300px;font-size:21px;line-height:30px;color:var(--label-3);font-family:Vz,sans-serif;word-break:break-word}
 .ph-msg .btn{margin-top:32px}
 .ph-msg .btn+.btn{margin-top:16px}
+
+/* Telegram screen (screens/tg.js) reuses the phone layout */
+.tgs .tg-err{font-size:31px;line-height:var(--lh-head);font-weight:700;color:#ff6b6b;margin-bottom:16px}
+.tgs .tg-addr{margin-top:36px;max-width:1100px}
+.tgs .tg-bar{position:absolute;top:66px;inset-inline-end:120px;display:flex;column-gap:20px}
+.tgs .tg-row{top:330px}
+.tgs .ph-info .ph-sub{max-width:1300px}
+.ph-tile .art.img{background-size:cover;background-position:center}
+.ph-tile .art.img .ico{width:56px;height:56px;padding:14px;border-radius:50%;background:rgba(0,0,0,.45)}

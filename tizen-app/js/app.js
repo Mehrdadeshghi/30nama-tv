@@ -7,7 +7,8 @@
     ['search', 'search', function () { N.go('search', {}, { reset: true }); }, 240],
     ['home', 'home', function () { N.go('home', {}, { reset: true }); }, 312],
     ['live', 'live', function () { N.go('live', {}, { reset: true }); }, 384], // Live TV (screens/live.js, fork addition)
-    ['phone', 'phone', function () { N.go('phone', {}, { reset: true }); }, 0], // videos sent from a phone (screens/phone.js, TizenBrew service)
+    ['phone', 'phone', function () { N.go('phone', {}, { reset: true }); }, 0], // videos sent from a phone (screens/phone.js, TV service)
+    ['tg', 'telegram', function () { N.go('tg', {}, { reset: true }); }, 0],      // videos from the Telegram bot (screens/tg.js, tg-bridge/)
     ['progress', 'progress', function () { N.go('progress', {}, { reset: true }); }, 456], // In progress (screens/progress.js)
     ['movies', 'movies', function () { N.go('browse', { type: 'movie', nameKey: 'movies' }, { reset: true }); }, 528],
     ['series', 'series', function () { N.go('browse', { type: 'series', nameKey: 'series' }, { reset: true }); }, 600],

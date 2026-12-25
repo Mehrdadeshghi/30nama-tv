@@ -210,6 +210,21 @@ function cwPost(id, kind, data) { var t = title(id, kind); t.data = data; return
     await mp.screenshot({ path: process.env.SHOTS + '/phone-code.png' });
     await mctx.close();
     try { process.__n30phone.server.close(); } catch (e) {}
+    // Telegram screen: pairing QR, list, sidebar
+    var cpx = require('child_process'), py2 = cpx.spawn('python3', [path.join(__dirname, '..', '..', 'tg-bridge', 'tests', 'fake_server.py'), '8097'], { stdio: ['ignore', 'pipe', 'inherit'] });
+    await new Promise(function (r) { py2.stdout.on('data', function (d) { if (/ready/.test(d)) r(); }); });
+    function post2(p) { return new Promise(function (r) { var q = http.request({ host: '127.0.0.1', port: 8097, method: 'POST', path: p }, function (s) { s.resume(); s.on('end', r); }); q.end(); }); }
+    var tp = await newPage({ lang: 'fa' }); await tp.goto(BASE);
+    await waitFor(tp, function () { return N.nav.cur; }, 8000);
+    await tp.evaluate(function () { N.store.set('tg.server', 'http://127.0.0.1:8097'); N.go('tg', {}, { reset: true }); });
+    await waitFor(tp, function () { return document.querySelector('.tgs .ph-qr .qr svg'); }, 8000); await sleep(1800);
+    await tp.screenshot({ path: process.env.SHOTS + '/tg-pair-fa.png' });
+    await post2('/test/confirm'); await post2('/test/add?name=' + encodeURIComponent('عروسی سارا.mp4')); await post2('/test/add?name=' + encodeURIComponent('Telegram Video 2026-12-24.mp4'));
+    await waitFor(tp, function () { return document.querySelectorAll('.tgs .ph-tile').length === 2; }, 15000); await sleep(800);
+    await tp.screenshot({ path: process.env.SHOTS + '/tg-list-fa.png' });
+    await tp.evaluate(function () { N.rail.enter(); }); await sleep(700);
+    await tp.screenshot({ path: process.env.SHOTS + '/tg-rail-fa.png' });
+    py2.kill();
     await browser.close(); server.kill(); process.exit(0);
   }
 
@@ -706,6 +721,37 @@ function cwPost(id, kind, data) { var t = title(id, kind); t.data = data; return
       ok(fs.readdirSync(process.env.N30PHONE_DIR).filter(function (f) { return f !== 'index.json'; }).length === 0, 'no video file on the TV');
       return page;
     } finally { on = false; try { process.__n30phone.server.close(); } catch (e) {} }
+  });
+
+  await test('telegram: pair with the QR code, a forwarded video shows up and plays from the bridge', async function (np) {
+    // the bridge's real HTTP app (tg-bridge/app.py) with a fake Telegram side
+    var cp = require('child_process'), http = require('http');
+    var py = cp.spawn('python3', [path.join(__dirname, '..', '..', 'tg-bridge', 'tests', 'fake_server.py'), '8095'], { stdio: ['ignore', 'pipe', 'inherit'] });
+    await new Promise(function (res, rej) { py.stdout.on('data', function (d) { if (/ready/.test(d)) res(); }); py.on('exit', function () { rej(new Error('fake bridge did not start (python3 + aiohttp needed)')); }); });
+    function call(p) { return new Promise(function (res) { var r = http.request({ host: '127.0.0.1', port: 8095, method: 'POST', path: p }, function (s) { var b = ''; s.on('data', function (d) { b += d; }); s.on('end', function () { res(JSON.parse(b || '{}')); }); }); r.end(); }); }
+    try {
+      var page = await np({ lang: 'fa' });
+      await page.goto(BASE);
+      await waitFor(page, function () { return N.nav.cur; }, 8000);
+      await page.evaluate(function () { N.store.set('tg.server', 'http://127.0.0.1:8095'); N.store.set('tg.key', ''); N.go('tg', {}, { reset: true }); });
+      await waitFor(page, function () { return document.querySelector('.tgs .ph-qr .qr svg'); }, 8000, 'pairing QR');
+      ok(await page.evaluate(function () { return document.querySelector('.tgs .ph-qr .url').textContent === '@NamaTvBot'; }), 'QR names the bot');
+      await call('/test/confirm');                                   // she pressed Start in Telegram
+      await waitFor(page, function () { return !!N.store.get('tg.key', '') && document.querySelector('.tgs .tg-row'); }, 8000, 'paired, list shown');
+      await waitFor(page, function () { return /NamaTvBot/.test(document.querySelector('.tgs .tg-row').textContent); }, 6000, 'empty list tells where to send videos');
+      await call('/test/add?name=' + encodeURIComponent('عروسی سارا.mp4'));
+      await page.evaluate(function () { N.go('tg', {}, { reset: true }); });
+      await waitFor(page, function () { return document.querySelector('.tgs .ph-tile'); }, 8000, 'video tile');
+      ok(await page.evaluate(function () { var t = document.querySelector('.tgs .ph-tile'); return /عروسی سارا/.test(t.textContent) && /۲|2/.test(t.querySelector('.meta').textContent); }), 'tile: name and duration');
+      await page.evaluate(function () { N.nav.focus(document.querySelector('.tgs .ph-tile')); });
+      await page.key('Enter');
+      await waitFor(page, function () { return N.player.open && /\/stream\/1\.mp4\?key=/.test(window.__av.url || ''); }, 8000, 'plays from the bridge');
+      var u = await page.evaluate(function () { return window.__av.url; });
+      var bytes = await new Promise(function (res) { http.get(u.replace('http://127.0.0.1:8095', 'http://127.0.0.1:8095'), { headers: { Range: 'bytes=0-99' } }, function (s) { var b = []; s.on('data', function (d) { b.push(d); }); s.on('end', function () { res({ st: s.statusCode, n: Buffer.concat(b).length }); }); }); });
+      ok(bytes.st === 206 && bytes.n === 100, 'the URL the player got streams (Range)');
+      await closePlayer(page);
+      return page;
+    } finally { py.kill(); }
   });
 
   await test('phone: without the service the screen explains what to do', async function (np) {
