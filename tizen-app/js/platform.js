@@ -36,7 +36,7 @@
       b.call(SVC + method, JSON.stringify(params || {}));
     });
   }
-  N.luna = luna;
+  N.luna = luna; N.lunaSvc = SVC;
 
   function plainHeaders(h) {
     var out = {};

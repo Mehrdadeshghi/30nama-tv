@@ -1,6 +1,6 @@
 {
   "id": "com.mehrdad.nama30.service",
-  "description": "30nama: Netzwerk-Helfer (CORS)",
+  "description": "30nama: Netzwerk-Helfer (CORS) und Empfang von Handy-Videos",
   "services": [
     { "name": "com.mehrdad.nama30.service", "description": "fetch ohne CORS-Sperre" }
   ]

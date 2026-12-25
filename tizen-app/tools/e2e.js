@@ -639,6 +639,40 @@ function cwPost(id, kind, data) { var t = title(id, kind); t.data = data; return
     } finally { try { process.__n30phone.server.close(); } catch (e) {} }
   });
 
+  await test('phone: LG webOS -> the Luna service starts the server, the app keeps it alive', async function (np) {
+    var calls = [];
+    var page = await np();
+    await page.exposeFunction('__luna', function (uri, params) {
+      calls.push(uri.replace(/.*\//, ''));
+      if (/phoneStart$/.test(uri)) {
+        process.env.N30PHONE_DIR = require('fs').mkdtempSync(path.join(require('os').tmpdir(), 'n30lg-'));
+        delete require.cache[require.resolve(path.join(__dirname, '..', '..', 'webos', 'service', 'phone.js'))];
+        delete require.cache[require.resolve(path.join(__dirname, '..', '..', 'webos', 'service', 'service.js'))];
+        var lsvc = require(path.join(__dirname, '..', '..', 'webos', 'service', 'service.js'));
+        return new Promise(function (res) { lsvc.handlePhoneStart({ payload: {}, respond: function (r) { res(JSON.stringify(r)); } }); });
+      }
+      return JSON.stringify({ returnValue: true, subscribed: true });
+    });
+    try {
+      await page.goto(BASE);
+      await waitFor(page, function () { return N.nav.cur; }, 8000);
+      await page.evaluate(function () {
+        window.PalmServiceBridge = function () {};
+        PalmServiceBridge.prototype.call = function (uri, params) { var b = this; window.__luna(uri, params).then(function (r) { if (b.onservicecallback) b.onservicecallback(r); }); };
+        N.platform = 'webos'; N.lunaSvc = 'luna://com.mehrdad.nama30.service/';
+        N.phone.fails = 0; N.phone.diag.at = 0; N.phone.diag.kicks = 0;
+        N.go('phone', {}, { reset: true });
+        N.phone.kick(true);
+      });
+      await waitFor(page, function () { return document.querySelector('.ph-qr .qr svg') && !document.querySelector('.ph-qr').classList.contains('hidden'); }, 25000, 'QR shown via the webOS service');
+      ok(calls.indexOf('phoneStart') >= 0 && calls.indexOf('phoneKeep') >= 0, 'phoneStart and phoneKeep called: ' + calls.join(','));
+      await waitFor(page, function () { return !!N.phone.diag.svc; }, 5000, 'phoneStart answered');
+      var dsv = await page.evaluate(function () { return N.phone.diag.svc + ' / ' + N.phone.diag.err; });
+      ok(/^listening:80[0-9]{2}/.test(dsv), 'diag says listening: ' + dsv);
+      return page;
+    } finally { try { process.__n30phone.server.close(); } catch (e) {} }
+  });
+
   await test('phone: without the service the screen explains what to do', async function (np) {
     var page = await np();
     await page.goto(BASE);

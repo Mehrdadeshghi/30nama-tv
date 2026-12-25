@@ -147,6 +147,16 @@ function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   s = await rq('GET', '/api/state');
   ok(s.st === 200 && s.j.code === CODE && s.j.items.length === 2, 'wgt service serves the same state (one server despite onRequest)');
   ws.onExit();
+  // LG webOS: the Luna service (webos/service/service.js) starts the same server via phoneStart
+  try { process.__n30phone.server.close(); } catch (e) {}
+  await sleep(200);
+  var lsvc = require(path.join(__dirname, '..', '..', 'webos', 'service', 'service.js'));
+  var answer = await new Promise(function (res) { lsvc.handlePhoneStart({ payload: {}, respond: res }); });
+  ok(answer.returnValue && answer.listening && answer.port === 8030 && answer.dir === DATA, 'webOS phoneStart: server listens on ' + answer.port + ', storage ' + answer.dir);
+  s = await rq('GET', '/api/state');
+  ok(s.st === 200 && s.j.code === CODE, 'webOS service serves the same state');
+  var kept = await new Promise(function (res) { lsvc.handlePhoneKeep({ isSubscription: true, respond: res }); });
+  ok(kept.subscribed && kept.keepers === 1, 'phoneKeep subscription counted');
   try { process.__n30phone.server.close(); } catch (e) {}
   fs.rmSync(TMP, { recursive: true, force: true });
   console.log(bad ? bad + ' failure(s)' : 'all service tests passed');

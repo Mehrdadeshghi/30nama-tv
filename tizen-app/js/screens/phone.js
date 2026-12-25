@@ -30,7 +30,7 @@
 
   /* ---------------- background link to the service ---------------- */
   var PH = N.phone = { state: null, ok: false, fails: 0, lastPlay: -1, lastCtl: -1, subs: [], t: null };
-  PH.available = function () { return N.platform !== 'webos' && !window.AndroidBridge; };
+  PH.available = function () { return !window.AndroidBridge && (N.platform !== 'webos' || !!window.PalmServiceBridge); };
   // the service takes 8030, or the next free one of these (service/src/server.js); the app looks on each in turn
   PH.ports = [8030, 8031, 8032, 8034]; PH.pi = 0;
   PH.base = function () { return N.config.phoneBase || 'http://127.0.0.1:' + PH.ports[PH.pi]; };
@@ -59,8 +59,37 @@
         function (e) { d.svc = 'failed'; d.err = String((e && (e.name + ': ' + e.message)) || e).slice(0, 160); done(); });
     } catch (e) { d.svc = 'failed'; d.err = String(e && e.message || e).slice(0, 160); done(); }
   }
+  /* LG webOS: the server runs inside the app's own Luna service (webos/service: phoneStart). A phoneKeep subscription,
+     held as long as the app runs, keeps webOS from stopping the service when it is idle. */
+  var keepBridge = null;
+  function webosKeep() {
+    if (keepBridge) return;
+    try {
+      keepBridge = new PalmServiceBridge();
+      keepBridge.onservicecallback = function () {};
+      keepBridge.call(N.lunaSvc + 'phoneKeep', JSON.stringify({ subscribe: true }));
+      var hold = new PalmServiceBridge(); hold.onservicecallback = function () {};
+      hold.call(N.lunaSvc + 'phoneHold', '{}'); PH._hold = hold;
+    } catch (e) { keepBridge = null; }
+  }
+  function webosStart(done) {
+    var d = PH.diag; d.tb = 'webos';
+    webosKeep();
+    N.luna('phoneStart', {}).then(function (r) {
+      d.svc = r.listening ? 'listening:' + r.port : 'notlistening';
+      d.err = (r.dir ? 'dir ' + r.dir : 'no storage') + ' · node ' + (r.node || '?') + (r.log && r.log.length ? ' · ' + r.log[r.log.length - 1] : '');
+      if (r.port) { var i = PH.ports.indexOf(r.port); if (i >= 0) PH.pi = i; }
+      done();
+    }, function (e) { d.svc = 'failed'; d.err = String(e && e.message || e).slice(0, 160); done(); });
+  }
   PH.kick = function (force) {
     var name = moduleName(), d = PH.diag;
+    if (N.platform === 'webos') {
+      if (!force && (d.kicks >= 3 || Date.now() - d.at < 30000)) return;
+      d.kicks++; d.at = Date.now();
+      webosStart(function () { notify(); setTimeout(PH.poll, 1500); });
+      return;
+    }
     if (PH.packaged()) {
       if (!force && (d.kicks >= 3 || Date.now() - d.at < 30000)) return;
       d.kicks++; d.at = Date.now();
@@ -170,7 +199,7 @@
     P.start(post, [{ info: { file_id: key }, file: { m3u8: PH.url(it) } }], 0, start ? { file_id: key, time: start } : false);
   };
   // start polling once the app has booted (only where the service can exist)
-  setTimeout(function () { if (!PH.available()) return; if (PH.packaged()) PH.kick(true); PH.poll(); }, 3000);
+  setTimeout(function () { if (!PH.available()) return; if (PH.packaged() || N.platform === 'webos') PH.kick(true); PH.poll(); }, 3000);
 
   /* ---------------- screen ---------------- */
   function mb(b) { var m = (b || 0) / 1048576; return m >= 1000 ? N.fmt.num((m / 1024).toFixed(1)) + ' GB' : N.fmt.num(m < 10 ? m.toFixed(1) : Math.round(m)) + ' MB'; }

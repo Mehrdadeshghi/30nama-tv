@@ -22,7 +22,7 @@
   // one instance per TizenBrew process: a restarted service closes the old server first (else the port is taken)
   var prev = process.__n30phone;
   if (prev && prev.server) { try { prev.server.close(); } catch (e) {} try { prev.stop(); } catch (e) {} }
-  var G = process.__n30phone = { server: null, stop: function () {} };
+  var G = process.__n30phone = { server: null, stop: function () {}, logs: null, dir: null };
 
   var logs = [];
   function log(m) {
@@ -39,6 +39,9 @@
     if (process.env.N30PHONE_DIR) c.push(process.env.N30PHONE_DIR);
     try { if (typeof tizen !== 'undefined') c.push('/opt/usr/home/owner/apps_rw/' + tizen.application.getAppInfo().packageId + '/data/n30phone'); } catch (e) {}
     c.push('/opt/usr/home/owner/content/Downloads/.n30phone');
+    // LG webOS (webos/service/phone.js): user storage first, /tmp (often small, in RAM) last
+    c.push('/media/internal/.n30phone');
+    c.push('/media/developer/temp/n30phone');
     c.push(path.join(os.tmpdir(), 'n30phone'));
     c.push('/opt/usr/home/owner/share/tmp/n30phone');
     for (var i = 0; i < c.length; i++) {
@@ -47,6 +50,7 @@
     return null;
   }
   var DIR = pickDir(), items = [], code = '', playReq = { n: 0 }, ctlReq = { n: 0 };
+  G.logs = logs; G.dir = DIR;
   function idxFile() { return path.join(DIR, 'index.json'); }
   function save() {
     if (!DIR) return;
