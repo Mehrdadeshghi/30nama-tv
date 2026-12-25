@@ -9,7 +9,7 @@ from aiohttp import web
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import app as bridge  # noqa: E402
-from test_app import DATA, FakeSource  # noqa: E402
+from fakes import DATA, FakeSource  # noqa: E402
 
 
 async def main(port):
