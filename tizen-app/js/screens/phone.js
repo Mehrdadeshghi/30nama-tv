@@ -10,19 +10,19 @@
   N.addStrings({
     en: {
       phone: 'From phone', phTitle: 'Videos from your phone', phSub: 'Telegram or gallery videos play here as the original file – full picture and sound, no screen mirroring.',
-      phStep1: 'Connect the phone to the same Wi-Fi as the TV.', phStep2: 'Scan the QR code with the phone camera.', phStep3: 'Tap “Select video” – playback starts after a few seconds.',
+      phStep1: 'Connect the phone to the same Wi-Fi as the TV.', phStep2: 'Scan the QR code with the phone camera.', phStep3: 'Tap “Select video” – it stays on the phone and plays right away.',
       phTip: 'Telegram: open the video → ⋮ → Save to Gallery (iPhone: Share → Save to Files).',
       phCode: 'Code {c}', phNewCode: 'New code', phOnTv: 'On this TV', phNone: 'Nothing sent yet.', phPlay: 'Play', phDel: 'Delete',
-      phRecv: 'Receiving {p}%', phHalf: 'Incomplete ({p}%)', phNoSvc: 'The phone service is not running.',
+      phLive: 'Streaming from the phone', phOff: 'Phone not connected – open the page on the phone again', phRecv: 'Receiving {p}%', phHalf: 'Incomplete ({p}%)', phNoSvc: 'The phone service is not running.',
       phNoSvcSub: 'Restart TizenBrew once (hold the remote’s power button until the TV restarts), then open 30nama again.',
       phNoNet: 'The TV has no network address.', phNoStore: 'No storage on the TV for videos was found.', phViaTb: 'Open via TizenBrew', phStarting: 'The service is being started – this takes a few seconds. If it stays like this, restart the TV (hold the power button) and send a photo of this screen.', phWait: 'Waiting for the video…', phDelQ: 'Delete this video from the TV?', phGone: 'This video is no longer on the TV.'
     },
     fa: {
       phone: 'از گوشی', phTitle: 'ویدیو از گوشی', phSub: 'ویدیوهای تلگرام یا گالری با فایل اصلی اینجا پخش می‌شوند – تصویر و صدای کامل، بدون آینه‌کردن صفحه.',
-      phStep1: 'گوشی را به همان وای‌فای تلویزیون وصل کنید.', phStep2: 'کد QR را با دوربین گوشی اسکن کنید.', phStep3: '«انتخاب ویدیو» را بزنید – پخش چند ثانیه بعد شروع می‌شود.',
+      phStep1: 'گوشی را به همان وای‌فای تلویزیون وصل کنید.', phStep2: 'کد QR را با دوربین گوشی اسکن کنید.', phStep3: '«انتخاب ویدیو» را بزنید – ویدیو روی گوشی می‌ماند و همان لحظه پخش می‌شود.',
       phTip: 'تلگرام: ویدیو را باز کنید ← ⋮ ← ذخیره در گالری (آیفون: اشتراک‌گذاری ← Save to Files).',
       phCode: 'کد {c}', phNewCode: 'کد جدید', phOnTv: 'روی تلویزیون', phNone: 'هنوز ویدیویی ارسال نشده.', phPlay: 'پخش', phDel: 'حذف',
-      phRecv: 'در حال دریافت {p}٪', phHalf: 'ناتمام ({p}٪)', phNoSvc: 'سرویس ارسال از گوشی فعال نیست.',
+      phLive: 'پخش مستقیم از گوشی', phOff: 'گوشی وصل نیست – صفحه را روی گوشی دوباره باز کنید', phRecv: 'در حال دریافت {p}٪', phHalf: 'ناتمام ({p}٪)', phNoSvc: 'سرویس ارسال از گوشی فعال نیست.',
       phNoSvcSub: 'یک بار TizenBrew را از نو اجرا کنید (دکمه پاور ریموت را نگه دارید تا تلویزیون ری‌استارت شود) و دوباره سی‌نما را باز کنید.',
       phNoNet: 'تلویزیون آدرس شبکه ندارد.', phNoStore: 'جایی برای ذخیره ویدیو روی تلویزیون پیدا نشد.', phViaTb: 'باز کردن از طریق TizenBrew', phStarting: 'سرویس در حال اجرا شدن است – چند ثانیه طول می‌کشد. اگر همین‌طور ماند، تلویزیون را ری‌استارت کنید و از این صفحه عکس بفرستید.', phWait: 'در انتظار ویدیو…', phDelQ: 'این ویدیو از تلویزیون حذف شود؟', phGone: 'این ویدیو دیگر روی تلویزیون نیست.'
     }
@@ -269,12 +269,12 @@
       t.upd = function (x) {
         t._it = x;
         var p = x.size ? Math.floor(x.recv * 100 / x.size) : 0;
-        meta.textContent = x.done ? mb(x.size) : (x.busy ? N.tf('phRecv', { p: N.fmt.num(p) }) : N.tf('phHalf', { p: N.fmt.num(p) }));
-        bar.style.display = x.done ? 'none' : ''; bi.style.transform = 'scaleX(' + (p / 100).toFixed(3) + ')';
+        meta.textContent = x.stream ? (x.online ? N.t('phLive') + ' · ' + mb(x.size) : N.t('phOff')) : x.done ? mb(x.size) : (x.busy ? N.tf('phRecv', { p: N.fmt.num(p) }) : N.tf('phHalf', { p: N.fmt.num(p) }));
+        bar.style.display = x.done || x.stream ? 'none' : ''; bi.style.transform = 'scaleX(' + (p / 100).toFixed(3) + ')';
         t.classList.toggle('dim', !x.ready);
       };
       t.upd(it);
-      t.onclick = function () { if (t._it.ready) PH.play(t._it); else N.toast(N.t('phWait'), 2500); };
+      t.onclick = function () { if (t._it.ready) PH.play(t._it); else N.toast(N.t(t._it.stream ? 'phOff' : 'phWait'), 3000); };
       t._lp = function () {
         N.menu({ title: nameOf(t._it), items: [
           { label: N.t('phPlay'), icon: 'play', fn: t.onclick },

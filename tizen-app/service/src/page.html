@@ -64,6 +64,7 @@ details li{margin:6px 0}
         <input type="file" id="file" accept="video/*,audio/*,.mp4,.mov,.mkv,.webm,.m4v" multiple>
       </label>
       <label class="sw"><input type="checkbox" id="auto" checked> بلافاصله روی تلویزیون پخش شود</label>
+      <label class="sw"><input type="checkbox" id="keep"> روی تلویزیون ذخیره شود (فقط ویدیوهای کوتاه – حافظه تلویزیون کم است)</label>
     </section>
 
     <section id="upCard" class="card" hidden></section>
@@ -86,8 +87,9 @@ details li{margin:6px 0}
       <ul>
         <li><b>اندروید:</b> ویدیو را در تلگرام باز کنید ← منوی ⋮ ← «ذخیره در گالری» (Save to Gallery). بعد همین‌جا «انتخاب ویدیو».</li>
         <li><b>آیفون:</b> ویدیو را باز کنید ← دکمه اشتراک‌گذاری ← «Save to Files» (کیفیت اصلی) یا «Save Video». بعد «انتخاب ویدیو» ← Browse/Files یا Photo Library.</li>
-        <li>گوشی و تلویزیون باید به یک وای‌فای وصل باشند. تا پایان ارسال این صفحه را باز نگه دارید؛ اگر قطع شد، از همان‌جا ادامه می‌دهد.</li>
-        <li>پخش از چند ثانیه بعد از شروع ارسال آغاز می‌شود (ویدیوهای تلگرام). بقیه ویدیوها بعد از پایان ارسال پخش می‌شوند.</li>
+        <li>گوشی و تلویزیون باید به یک وای‌فای وصل باشند.</li>
+        <li>ویدیو روی گوشی می‌ماند و تلویزیون هر تکه را همان لحظه از گوشی می‌گیرد – چیزی روی تلویزیون ذخیره نمی‌شود. تا آخر تماشا این صفحه را باز و صفحه گوشی را روشن نگه دارید.</li>
+        <li>اگر «ذخیره روی تلویزیون» را بزنید، فایل کپی می‌شود و گوشی بعد از آن لازم نیست (فقط برای ویدیوهای کوتاه).</li>
       </ul>
     </details>
     <div class="ver">30nama · __VER__</div>
@@ -124,8 +126,11 @@ details li{margin:6px 0}
   function bare(n) { return String(n || '').replace(/\.[a-z0-9]{2,4}$/i, ''); }
   // the same file picked again continues its unfinished upload instead of starting over
   function idFor(f) { for (var i = 0; i < known.length; i++) if (!known[i].done && known[i].name === f.name && known[i].size === f.size) return known[i].id; return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+  try { var k0 = localStorage.getItem('n30keep'); if (k0 !== null) $('keep').checked = k0 === '1'; } catch (e) {}
+  $('keep').onchange = function () { try { localStorage.setItem('n30keep', $('keep').checked ? '1' : '0'); } catch (e) {} };
   $('file').onchange = function () {
     var fs = $('file').files;
+    if (!$('keep').checked && fs.length) { var f0 = fs[0]; $('file').value = ''; startStream(f0); return; }
     for (var i = 0; i < fs.length; i++) queue.push({ f: fs[i], id: idFor(fs[i]), auto: $('auto').checked && i === 0 && !cur });
     $('file').value = '';
     next();
@@ -234,7 +239,128 @@ details li{margin:6px 0}
     }, Math.min(10000, 1500 * u.tries));
     function retry0() { req('GET', '/api/up/' + u.id, function (st, j) { if (st === 200 && j) go(j.gone ? null : j); else retry(); }); }
   }
-  window.addEventListener('beforeunload', function (e) { if (cur && !cur.done) { e.preventDefault(); e.returnValue = ''; } });
+
+  /* ---------- direct streaming: the file stays on this phone, the TV fetches each piece when it needs it ---------- */
+  var live = null;
+  // keep the screen on: a tiny silent looping video (the Wake Lock API needs https, this page is plain http)
+  var awake = document.createElement('video');
+  awake.setAttribute('playsinline', ''); awake.setAttribute('muted', ''); awake.muted = true; awake.loop = true;
+  awake.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;bottom:0;left:0';
+  awake.src = 'data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMqbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAB9AAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAlR0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAB9AAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAACAAAAAgAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAfQAAAAAAABAAAAAAHMbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAgABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABd21pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAATdzdGJsAAAAt3N0c2QAAAAAAAAAAQAAAKdhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAACAAIABIAAAASAAAAAAAAAABFUxhdmM2MC4zMS4xMDIgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAALWF2Y0MBQsAK/+EAFmdCwAraJbARAAADAAEAAAMAAg8SJqABAARozjyAAAAAEHBhc3AAAAABAAAAAQAAABRidHJ0AAAAAAAACnAAAApwAAAAGHN0dHMAAAAAAAAAAQAAAAIAAEAAAAAAFHN0c3MAAAAAAAAAAQAAAAEAAAAcc3RzYwAAAAAAAAABAAAAAQAAAAIAAAABAAAAHHN0c3oAAAAAAAAAAAAAAAIAAAKSAAAACgAAABRzdGNvAAAAAAAAAAEAAANaAAAAYnVkdGEAAABabWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAtaWxzdAAAACWpdG9vAAAAHWRhdGEAAAABAAAAAExhdmY2MC4xNi4xMDAAAAAIZnJlZQAAAqRtZGF0AAACegYF//923EXpvebZSLeWLNgg2SPu73gyNjQgLSBjb3JlIDE2NCByMzEwOCAzMWUxOWY5IC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHlsZWZ0IDIwMDMtMjAyMyAtIGh0dHA6Ly93d3cudmlkZW9sYW4ub3JnL3gyNjQuaHRtbCAtIG9wdGlvbnM6IGNhYmFjPTAgcmVmPTEgZGVibG9jaz0xOjA6MCBhbmFseXNlPTB4MToweDEgbWU9aGV4IHN1Ym1lPTIgcHN5PTEgcHN5X3JkPTEuMDA6MC4wMCBtaXhlZF9yZWY9MCBtZV9yYW5nZT0xNiBjaHJvbWFfbWU9MSB0cmVsbGlzPTAgOHg4ZGN0PTAgY3FtPTAgZGVhZHpvbmU9MjEsMTEgZmFzdF9wc2tpcD0xIGNocm9tYV9xcF9vZmZzZXQ9MCB0aHJlYWRzPTEgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmx1cmF5X2NvbXBhdD0wIHN0aXRjaGFibGU9MSBjb25zdHJhaW5lZF9pbnRyYT0wIGJmcmFtZXM9MCB3ZWlnaHRwPTAga2V5aW50PTI1MCBrZXlpbnRfbWluPTEgc2NlbmVjdXQ9NDAgaW50cmFfcmVmcmVzaD0wIHJjX2xvb2thaGVhZD0xMCByYz1jcmYgbWJ0cmVlPTEgY3JmPTIzLjAgcWNvbXA9MC42MCBxcG1pbj0wIHFwbWF4PTY5IHFwc3RlcD00IGlwX3JhdGlvPTEuNDAgYXE9MToxLjAwAIAAAAAQZYiEBn///w9FAAFPfyddeAAAAAZBmiAY8sA=';
+  document.body.appendChild(awake);
+  function keepAwake(on) { try { if (on) { var pr = awake.play(); if (pr && pr.catch) pr.catch(function () {}); } else awake.pause(); } catch (e) {} }
+  // rotation and size from the MP4 index (portrait phone videos): moov → trak → tkhd matrix
+  function readMeta(f, cb) {
+    if (!/\.(mp4|m4v|mov|3gp)$/i.test(f.name || '') && !/mp4|quicktime|3gpp/.test(f.type || '')) return cb(null);
+    var pos = 0, steps = 0;
+    (function step() {
+      if (pos + 8 > f.size || steps++ > 100) return cb(null);
+      readAt(f, pos, 16, function (dv) {
+        if (!dv || dv.byteLength < 8) return cb(null);
+        var sz = dv.getUint32(0), t = String.fromCharCode(dv.getUint8(4), dv.getUint8(5), dv.getUint8(6), dv.getUint8(7));
+        if (sz === 1) { if (dv.byteLength < 16) return cb(null); sz = dv.getUint32(8) * 4294967296 + dv.getUint32(12); }
+        else if (sz === 0) sz = f.size - pos;
+        if (t === 'moov') {
+          if (sz > 16 * 1048576) return cb(null);
+          return readAt(f, pos, sz, function (m) { try { cb(m ? parseMoov(m) : null); } catch (e) { cb(null); } });
+        }
+        if (sz < 8) return cb(null);
+        pos += sz; step();
+      });
+    })();
+  }
+  function kids(dv, s, e, fn) {
+    var p = s;
+    while (p + 8 <= e) {
+      var sz = dv.getUint32(p), h = 8, t = String.fromCharCode(dv.getUint8(p + 4), dv.getUint8(p + 5), dv.getUint8(p + 6), dv.getUint8(p + 7));
+      if (sz === 1) { sz = dv.getUint32(p + 8) * 4294967296 + dv.getUint32(p + 12); h = 16; } else if (sz === 0) sz = e - p;
+      if (sz < h || p + sz > e) return;
+      fn(t, p + h, p + sz); p += sz;
+    }
+  }
+  function parseMoov(dv) {
+    var out = null;
+    kids(dv, 0, dv.byteLength, function (t, s, e) {
+      if (t !== 'moov') return;
+      kids(dv, s, e, function (t2, s2, e2) {
+        if (t2 !== 'trak' || out) return;
+        kids(dv, s2, e2, function (t3, s3, e3) {
+          if (t3 !== 'tkhd' || out) return;
+          var base = s3 + 4 + (dv.getUint8(s3) === 1 ? 32 : 20) + 16;
+          if (base + 44 > e3) return;
+          var a = dv.getInt32(base), b = dv.getInt32(base + 4), c = dv.getInt32(base + 12), d = dv.getInt32(base + 16), O = 65536;
+          var w = dv.getUint32(base + 36) / O, h = dv.getUint32(base + 40) / O;
+          if (!(w > 0 && h > 0)) return;
+          var r = 0;
+          if (a === 0 && b === O && c === -O && d === 0) r = 90; else if (a === -O && d === -O && b === 0 && c === 0) r = 180; else if (a === 0 && b === -O && c === O && d === 0) r = 270;
+          out = { rot: r, w: Math.round(w), h: Math.round(h) };
+        });
+      });
+    });
+    return out;
+  }
+  function liveCard() {
+    var c = $('upCard'), L = live; if (!L) { c.hidden = true; return; }
+    c.hidden = false; c.className = 'card' + (L.err ? '' : ' done');
+    var st = L.err ? '<span class="err">' + L.err + '</span>' : (L.served ? 'روی تلویزیون پخش می‌شود · ' + mb(L.served) + ' فرستاده شد' : 'در حال وصل شدن به تلویزیون…');
+    c.innerHTML = '<div class="nm"></div><div class="meta">' + st + '</div>' +
+      '<div class="meta" style="margin-top:6px">⚠️ این صفحه را باز و صفحه گوشی را روشن نگه دارید – ویدیو از روی گوشی پخش می‌شود.</div>' +
+      '<div class="btns"><button class="b d" id="liveStop" style="flex:1">پایان پخش از گوشی</button></div>';
+    c.querySelector('.nm').textContent = bare(L.f.name);
+    $('liveStop').onclick = function () { stopStream(true); };
+  }
+  function stopStream(tellTv) {
+    var L = live; if (!L) return;
+    L.stopped = true; live = null; keepAwake(false); clearInterval(L.tick);
+    (L.xs || []).forEach(function (x) { try { x.abort(); } catch (e) {} });
+    if (tellTv) { req('POST', '/api/ctl?a=stop'); req('POST', '/api/del/' + L.id, refresh); }
+    liveCard();
+  }
+  function startStream(f) {
+    if (live) stopStream(false);
+    var L = live = { f: f, id: 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), served: 0, xs: [], stopped: false };
+    keepAwake(true); liveCard();
+    L.tick = setInterval(function () { if (live === L) liveCard(); }, 1000);
+    readMeta(f, function (m) {
+      if (L.stopped) return;
+      var q = '/api/stream?id=' + L.id + '&size=' + f.size + '&auto=' + ($('auto').checked ? 1 : 0) + '&name=' + encodeURIComponent(f.name || 'video.mp4') +
+        '&type=' + encodeURIComponent(f.type || '') + (m ? '&rot=' + m.rot + '&w=' + m.w + '&h=' + m.h : '');
+      req('POST', q, function (st) {
+        if (L.stopped) return;
+        if (st !== 200) { L.err = 'تلویزیون پاسخ نداد. سی‌نما روی تلویزیون باز است؟'; liveCard(); return; }
+        refresh();
+        for (var i = 0; i < 3; i++) pullLoop(L);
+      });
+    });
+  }
+  // one of three parallel loops: wait for a job from the TV, send that piece of the file, repeat
+  function pullLoop(L) {
+    if (L.stopped || live !== L) return;
+    var x = new XMLHttpRequest(); L.xs.push(x);
+    function done() { var i = L.xs.indexOf(x); if (i >= 0) L.xs.splice(i, 1); }
+    x.open('GET', '/api/pull/' + L.id + '?k=' + CODE);
+    x.timeout = 30000;
+    x.onload = function () {
+      done();
+      var j = null; try { j = JSON.parse(x.responseText); } catch (e) {}
+      if (x.status === 410) { if (live === L) { L.err = 'پخش روی تلویزیون بسته شد.'; stopStream(false); } return; }
+      if (x.status !== 200 || !j) return setTimeout(function () { pullLoop(L); }, 1000);
+      if (j.idle) return pullLoop(L);
+      var p = new XMLHttpRequest(); L.xs.push(p);
+      p.open('POST', '/api/push/' + j.rid + '?k=' + CODE);
+      p.onload = p.onerror = p.ontimeout = function () {
+        var i = L.xs.indexOf(p); if (i >= 0) L.xs.splice(i, 1);
+        if (p.status === 200) { L.served += j.len; if (L.err) L.err = ''; if (!L.shown || Date.now() - L.shown > 700) { L.shown = Date.now(); liveCard(); } }
+        pullLoop(L);
+      };
+      p.timeout = 60000;
+      p.send(L.f.slice(j.start, j.start + j.len));
+    };
+    x.onerror = x.ontimeout = function () { done(); if (!L.stopped) { L.err = 'اتصال به تلویزیون قطع شد – دوباره تلاش می‌کند…'; liveCard(); setTimeout(function () { pullLoop(L); }, 1500); } };
+    x.send(null);
+  }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && live) { keepAwake(true); liveCard(); } });
+  window.addEventListener('beforeunload', function (e) { if ((cur && !cur.done) || live) { e.preventDefault(); e.returnValue = ''; } });
 
   /* ---------- remote ---------- */
   Array.prototype.forEach.call(document.querySelectorAll('.remote button'), function (b) {
@@ -251,7 +377,7 @@ details li{margin:6px 0}
       j.items.forEach(function (it) {
         var d = document.createElement('div'); d.className = 'item';
         var pct = it.size ? Math.floor(it.recv * 100 / it.size) : 0;
-        var s = it.done ? mb(it.size) : (it.busy ? 'در حال ارسال · ' + fa(pct) + '٪' : 'ناتمام · ' + fa(pct) + '٪ – همان فایل را دوباره انتخاب کنید تا ادامه دهد');
+        var s = it.stream ? (it.online ? 'پخش مستقیم از این گوشی · ' + mb(it.size) : 'پخش مستقیم · گوشی وصل نیست') : it.done ? mb(it.size) : (it.busy ? 'در حال ارسال · ' + fa(pct) + '٪' : 'ناتمام · ' + fa(pct) + '٪ – همان فایل را دوباره انتخاب کنید تا ادامه دهد');
         if (j.play && j.play.id === it.id) s += ' · آخرین پخش';
         d.innerHTML = '<div class="nm"></div><div class="meta">' + s + '</div><div class="btns"><button class="b p">▶ پخش روی تلویزیون</button><button class="b d">حذف</button></div>';
         d.querySelector('.nm').textContent = bare(it.name);

@@ -54,7 +54,7 @@
   function idxFile() { return path.join(DIR, 'index.json'); }
   function save() {
     if (!DIR) return;
-    var out = items.map(function (it) {
+    var out = items.filter(function (it) { return !it.stream; }).map(function (it) {
       return { id: it.id, name: it.name, type: it.type, ext: it.ext, size: it.size, recv: it.recv, done: it.done, t: it.t, fast: it.fast,
         tailStart: it.tailStart, tailRecv: it.tailRecv, tailDone: it.tailDone, tailMoov: it.tailMoov, moovOff: it.moovOff, moovSize: it.moovSize,
         metaDone: it.metaDone, rot: it.rot, vw: it.vw, vh: it.vh };
@@ -97,13 +97,16 @@
   }
   function remove(it) {
     if (it.req) { try { it.req.destroy(); } catch (e) {} }
-    try { fs.unlinkSync(fileOf(it)); } catch (e) {}
+    if (it.stream) {
+      for (var k in it.wanted) finishJob(it.wanted[k], new Error('removed'));
+      (it.pulls || []).forEach(function (p) { clearTimeout(p.t); json(p.res, 410, { err: 'gone' }); }); it.pulls = [];
+    } else { try { fs.unlinkSync(fileOf(it)); } catch (e) {} }
     var i = items.indexOf(it); if (i >= 0) items.splice(i, 1);
   }
   // keep the newest few; make space for `need` bytes by dropping the oldest finished ones
   function makeRoom(need, keep) {
-    var old = items.filter(function (it) { return it !== keep && !it.req; }).sort(function (a, b) { return a.t - b.t; });
-    while (old.length && items.length > KEEP) remove(old.shift());
+    var old = items.filter(function (it) { return it !== keep && !it.req && !it.stream; }).sort(function (a, b) { return a.t - b.t; });
+    while (old.length && items.filter(function (x) { return !x.stream; }).length > KEEP) remove(old.shift());
     var free = freeBytes();
     while (free !== null && free < need + RESERVE && old.length) { var it = old.shift(); free += it.recv || 0; remove(it); }
     return free === null || free >= need + RESERVE;
@@ -200,6 +203,7 @@
   }
   // ready to play: whole file, or the index plus a few MB from the start (fast start, or index sent first)
   function playable(it) {
+    if (it.stream) return online(it);
     if (it.done) return true;
     if (it.fast === true && it.recv >= Math.min(it.size, 3 * 1048576)) return true;
     return !!(it.tailDone && it.tailMoov && it.recv >= Math.min(it.tailStart, 3 * 1048576));
@@ -252,7 +256,7 @@
   function pub(it) {
     return { id: it.id, name: it.name, size: it.size, recv: it.done ? it.size : it.recv + (it.tailRecv || 0), done: !!it.done, t: it.t, ext: it.ext,
       rate: it.req ? it.rate || 0 : 0, busy: !!it.req, fast: it.fast === true || !!it.tailMoov, ready: playable(it), err: it.err || '',
-      rot: it.rot || 0, w: it.vw || 0, h: it.vh || 0 };
+      rot: it.rot || 0, w: it.vw || 0, h: it.vh || 0, stream: !!it.stream, online: online(it), served: it.served || 0 };
   }
 
   /* ---------- upload (resumable, raw body) ---------- */
@@ -331,6 +335,7 @@
     if (st === 206) h['Content-Range'] = 'bytes ' + start + '-' + end + '/' + total;
     res.writeHead(st, head(h));
     if (req.method === 'HEAD') return res.end();
+    if (it.stream) return streamRemote(req, res, it, start, end);
     var pos = start, fd = null, closed = false, waitT = 0, lastGain = Date.now(), lastRecv = -1;
     function close() { closed = true; clearTimeout(waitT); if (fd !== null) { var f = fd; fd = null; fs.close(f, function () {}); } }
     res.on('close', close);
@@ -361,12 +366,116 @@
     }));
   }
 
+  /* ---------- direct streaming from the phone (nothing stored on the TV) ----------
+     TVs often have ~1 GB free, too little to copy a film. In this mode the file stays on the phone: the phone page holds
+     a few long-poll "pull" requests open; when the player asks for a byte range, the server hands the phone a job
+     ("send bytes start..start+len"), the phone answers with that slice of the file (push), and the bytes go straight
+     to the player. Chunks are 512 KB, aligned; a small in-memory cache (12 MB) and a few chunks read ahead keep the
+     player fed. The phone page must stay open (screen on). */
+  var CH = 512 * 1024, CACHE_N = 24, AHEAD = 3, PULL_WAIT = 20000, JOB_RESEND = 15000, JOB_FAIL = 60000, ridN = 0, jobs = {};
+  function online(it) { return it.stream && Date.now() - (it.seen || 0) < 30000; }
+  function newStream(q) {
+    var id = String(q.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40), size = parseInt(q.size, 10) || 0;
+    if (!id || !(size > 0)) return null;
+    var it = byId(id);
+    if (it && it.stream) { it.seen = Date.now(); return it; }
+    if (it) remove(it);
+    // keep only the last few streams (they hold no file, just a small cache)
+    items.filter(function (x) { return x.stream; }).sort(function (a, b) { return a.t - b.t; }).slice(0, -2).forEach(remove);
+    var name = String(q.name || 'video').slice(0, 160);
+    it = { id: id, name: name, type: String(q.type || ''), ext: extOf(name, q.type), size: size, recv: size, done: false, t: Date.now(),
+      stream: true, seen: Date.now(), queue: [], pulls: [], wanted: {}, cache: {}, lru: [], served: 0,
+      rot: parseInt(q.rot, 10) || 0, vw: parseInt(q.w, 10) || 0, vh: parseInt(q.h, 10) || 0, metaDone: true };
+    items.push(it); log('stream from phone ' + name + ' ' + Math.round(size / 1048576) + ' MB');
+    if (q.auto === '1') requestPlay(it);
+    return it;
+  }
+  function dispatch(it) {
+    while (it.pulls.length && it.queue.length) {
+      var j = it.queue.shift(), p = it.pulls.shift();
+      if (j.done) continue;
+      clearTimeout(p.t); j.sent = Date.now();
+      json(p.res, 200, { rid: j.rid, start: j.start, len: j.len });
+    }
+  }
+  function finishJob(j, err, buf) {
+    if (j.done) return; j.done = true;
+    clearTimeout(j.fail); delete jobs[j.rid]; delete j.it.wanted[j.idx];
+    var cbs = j.cbs; j.cbs = [];
+    cbs.forEach(function (cb) { try { cb(err, buf); } catch (e) { log('chunk cb ' + e.message); } });
+  }
+  function cachePut(it, idx, buf) {
+    it.cache[idx] = buf; it.lru.push(idx);
+    while (it.lru.length > CACHE_N) { var old = it.lru.shift(); if (it.lru.indexOf(old) < 0) delete it.cache[old]; }
+  }
+  function chunk(it, idx, cb) {
+    if (it.cache[idx]) { it.lru.push(idx); if (it.lru.length > CACHE_N * 2) it.lru = it.lru.slice(-CACHE_N); return cb(null, it.cache[idx]); }
+    var j = it.wanted[idx];
+    if (j) { j.cbs.push(cb); return; }
+    var start = idx * CH;
+    j = { rid: String(++ridN), idx: idx, start: start, len: Math.min(CH, it.size - start), cbs: [cb], it: it, sent: 0, done: false };
+    it.wanted[idx] = j; jobs[j.rid] = j;
+    j.fail = setTimeout(function () { finishJob(j, new Error('phone did not answer')); }, JOB_FAIL);
+    it.queue.push(j); dispatch(it);
+  }
+  // a job handed to a pull that never came back (phone slept, network blip): give it out again
+  var resendT = setInterval(safe(function () {
+    var now = Date.now();
+    items.forEach(function (it) {
+      if (!it.stream) return;
+      for (var k in it.wanted) {
+        var j = it.wanted[k];
+        if (j.sent && now - j.sent > JOB_RESEND && it.queue.indexOf(j) < 0) { j.sent = 0; it.queue.unshift(j); }
+      }
+      dispatch(it);
+    });
+  }), 3000);
+  function pull(req, res, it) {
+    it.seen = Date.now();
+    var p = { res: res, t: 0 };
+    p.t = setTimeout(function () { var i = it.pulls.indexOf(p); if (i >= 0) it.pulls.splice(i, 1); json(res, 200, { idle: true }); }, PULL_WAIT);
+    req.on('close', function () { clearTimeout(p.t); var i = it.pulls.indexOf(p); if (i >= 0) it.pulls.splice(i, 1); });
+    it.pulls.push(p); dispatch(it);
+  }
+  function push(req, res, rid) {
+    var j = jobs[rid], bufs = [], n = 0, tooBig = false;
+    req.on('data', function (d) { if (n + d.length > CH + 16) { tooBig = true; return; } bufs.push(d); n += d.length; });
+    req.on('end', safe(function () {
+      if (!j || j.done) return json(res, 410, { err: 'gone' });
+      j.it.seen = Date.now();
+      if (tooBig || n !== j.len) { j.sent = 0; if (j.it.queue.indexOf(j) < 0) j.it.queue.unshift(j); dispatch(j.it); return json(res, 400, { err: 'len', want: j.len, got: n }); }
+      var buf = Buffer.concat(bufs, n);
+      cachePut(j.it, j.idx, buf); j.it.served += n;
+      finishJob(j, null, buf);
+      json(res, 200, { ok: true });
+    }));
+  }
+  function streamRemote(req, res, it, start, end) {
+    var pos = start, closed = false;
+    res.on('close', function () { closed = true; });
+    var step = safe(function () {
+      if (closed) return;
+      if (pos > end) return res.end();
+      var idx = Math.floor(pos / CH);
+      for (var a = 1; a <= AHEAD; a++) if ((idx + a) * CH < it.size && !it.cache[idx + a]) chunk(it, idx + a, function () {});
+      chunk(it, idx, function (err, buf) {
+        if (closed) return;
+        if (err) { log('stream: ' + err.message); closed = true; return res.destroy(); }
+        var off = pos - idx * CH, n = Math.min(buf.length - off, end + 1 - pos);
+        pos += n;
+        if (res.write(buf.slice(off, off + n))) setImmediate(step); else res.once('drain', step);
+      });
+    });
+    step();
+  }
+
   /* ---------- routes ---------- */
   function codeOk(req, q, seg) { return isLocal(req) || q.k === code || seg === code; }
   var handle = safe(function (req, res) {
     var url = req.url || '/', p = url.split('?')[0], q = query(url), parts = p.split('/').filter(Boolean), local = isLocal(req);
     if (req.method === 'OPTIONS') { res.writeHead(204, head()); return res.end(); }
-    if (!DIR && !(parts[0] === 'api' && parts[1] === 'state')) return json(res, 500, { err: 'nostorage' });
+    if (!DIR && !(parts[0] === 'api' && /^(state|stream|pull|push|play|del|ctl)$/.test(parts[1] || '')) && parts[0] !== 'v' && parts.length > 1)
+      return json(res, 500, { err: 'nostorage' });
     // phone page: /1234 (also / with ?k=); without the right code a small "enter the code" page
     if (req.method === 'GET' && (parts.length === 0 || (parts.length === 1 && /^\d{4}$/.test(parts[0])))) {
       var ok = (parts[0] && parts[0] === code) || q.k === code, body = new Buffer(PAGE.replace(/__CODE__/g, ok ? code : '').replace(/__VER__/g, VERSION), 'utf8');
@@ -389,6 +498,13 @@
     }
     if (!codeOk(req, q, '')) return json(res, 403, { err: 'code' });
     var id = String(parts[2] || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40), it = id ? byId(id) : null;
+    if (parts[1] === 'stream' && req.method === 'POST') {
+      var st0 = newStream(q); if (!st0) return json(res, 400, { err: 'stream' });
+      return json(res, 200, { ok: true, id: st0.id });
+    }
+    if (parts[1] === 'pull' && it && it.stream) return pull(req, res, it);
+    if (parts[1] === 'pull') return json(res, 410, { err: 'gone' });
+    if (parts[1] === 'push' && req.method === 'POST') return push(req, res, String(parts[2] || ''));
     if (parts[1] === 'up' && id) {
       if (req.method === 'POST') return upload(req, res, id, q);
       return json(res, 200, it ? { recv: it.recv, size: it.size, done: !!it.done, tailStart: it.tailStart, tailDone: !!it.tailDone } : { recv: 0, gone: true });
@@ -418,6 +534,6 @@
     srv.on('clientError', function (e, sock) { try { sock.destroy(); } catch (x) {} });
     srv.timeout = 0;                       // uploads and paused streams may idle for minutes
     srv.listen(PORT, '0.0.0.0');
-    G.stop = function () { items.forEach(function (it) { if (it.req) { try { it.req.destroy(); } catch (e) {} } }); };
+    G.stop = function () { clearInterval(resendT); items.forEach(function (it) { if (it.req) { try { it.req.destroy(); } catch (e) {} } }); };
   } catch (e) { log('start failed ' + (e && e.message)); }
 })();

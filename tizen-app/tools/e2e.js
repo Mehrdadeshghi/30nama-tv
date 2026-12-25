@@ -673,6 +673,41 @@ function cwPost(id, kind, data) { var t = title(id, kind); t.data = data; return
     } finally { try { process.__n30phone.server.close(); } catch (e) {} }
   });
 
+  await test('phone: direct streaming from the phone (nothing stored) plays on the TV', async function (np) {
+    var vm = require('vm'), fs = require('fs'), os = require('os'), http = require('http');
+    process.env.N30PHONE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'n30st-'));
+    var sb = {}; Object.getOwnPropertyNames(global).forEach(function (k) { if (k !== 'global' && k !== 'module') sb[k] = global[k]; });
+    sb.require = require; sb.module = { exports: {} };
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'service', 'phone.js'), 'utf8'), vm.createContext(sb));
+    function call(method, p, body) {
+      return new Promise(function (res) {
+        var r = http.request({ host: '127.0.0.1', port: 8030, method: method, path: p, localAddress: '127.0.0.2' }, function (s) {
+          var b = []; s.on('data', function (d) { b.push(d); }); s.on('end', function () { var j = null; try { j = JSON.parse(Buffer.concat(b)); } catch (e) {} res({ st: s.statusCode, j: j }); });
+        });
+        r.on('error', function () { res({ st: 0 }); }); r.end(body || null);
+      });
+    }
+    var on = true;
+    try {
+      await sleep(300);
+      var page = await np({ lang: 'fa' });
+      await page.goto(BASE);
+      await waitFor(page, function () { return N.nav.cur; }, 8000);
+      await page.evaluate(function () { N.go('phone', {}, { reset: true }); });
+      var code = await new Promise(function (r) { http.get('http://127.0.0.1:8030/api/state', function (s) { var b = ''; s.on('data', function (d) { b += d; }); s.on('end', function () { r(JSON.parse(b).code); }); }); });
+      var vid = Buffer.alloc(2000000, 7);
+      function loop() { if (!on) return; call('GET', '/api/pull/st1?k=' + code).then(function (r) { if (!on || r.st === 410) return; if (!r.j || r.j.idle) return loop(); call('POST', '/api/push/' + r.j.rid + '?k=' + code, vid.slice(r.j.start, r.j.start + r.j.len)).then(loop); }); }
+      await call('POST', '/api/stream?k=' + code + '&id=st1&auto=1&size=' + vid.length + '&name=' + encodeURIComponent('فیلم.mp4') + '&rot=90&w=1920&h=1080');
+      loop(); loop();
+      await waitFor(page, function () { return N.player.open && /\/v\/st1\.mp4$/.test(window.__av.url || ''); }, 10000, 'player plays the streamed video');
+      ok(await page.evaluate(function () { return N.player.rot === 90; }), 'rotation from the phone');
+      await closePlayer(page);
+      await waitFor(page, function () { var t = document.querySelector('.ph-tile'); return t && /پخش مستقیم از گوشی/.test(t.textContent); }, 6000, 'tile says streaming from the phone');
+      ok(fs.readdirSync(process.env.N30PHONE_DIR).filter(function (f) { return f !== 'index.json'; }).length === 0, 'no video file on the TV');
+      return page;
+    } finally { on = false; try { process.__n30phone.server.close(); } catch (e) {} }
+  });
+
   await test('phone: without the service the screen explains what to do', async function (np) {
     var page = await np();
     await page.goto(BASE);

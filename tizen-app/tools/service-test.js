@@ -138,6 +138,39 @@ function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   ok(p1 && p1.done && p1.rot === 90, 'rotation also found in a file sent in one go');
   await rq('POST', '/api/del/t9?k=' + CODE, { lan: true }); await rq('POST', '/api/del/p1?k=' + CODE, { lan: true });
 
+  // direct streaming: the file stays on the "phone"; three pull loops answer the TV's byte-range jobs
+  var big = Buffer.alloc(3 * 1048576 + 12345); for (var bi = 0; bi < big.length; bi++) big[bi] = (bi * 31 + (bi >> 9)) & 255;
+  var filesBefore = fs.readdirSync(DATA).length;
+  var cs = await rq('POST', '/api/stream?k=' + CODE + '&id=live1&size=' + big.length + '&name=film.mp4&auto=1&rot=90&w=1920&h=1080', { lan: true });
+  ok(cs.st === 200 && cs.j.ok, 'stream item created');
+  s = await rq('GET', '/api/state');
+  var l1 = s.j.items.filter(function (x) { return x.id === 'live1'; })[0];
+  ok(l1 && l1.stream && l1.ready && l1.rot === 90 && s.j.play.id === 'live1', 'stream is ready, rotation from the phone, play requested');
+  var phoneOn = true, jobsDone = 0;
+  function loop() {
+    if (!phoneOn) return;
+    rq('GET', '/api/pull/live1?k=' + CODE, { lan: true }).then(function (r) {
+      if (!phoneOn || r.st === 410) return;
+      if (!r.j || r.j.idle) return loop();
+      rq('POST', '/api/push/' + r.j.rid + '?k=' + CODE, { lan: true, body: big.slice(r.j.start, r.j.start + r.j.len) }).then(function () { jobsDone++; loop(); });
+    }, function () { setTimeout(loop, 200); });
+  }
+  loop(); loop(); loop();
+  var wl = await rq('GET', '/v/live1.mp4');
+  ok(wl.st === 200 && Buffer.compare(wl.b, big) === 0, 'whole file streamed from the phone, byte-exact (' + jobsDone + ' pieces)');
+  var rl = await rq('GET', '/v/live1.mp4', { headers: { Range: 'bytes=1048000-1049999' } });
+  ok(rl.st === 206 && Buffer.compare(rl.b, big.slice(1048000, 1050000)) === 0, 'range across a piece boundary');
+  var sl = await rq('GET', '/v/live1.mp4', { headers: { Range: 'bytes=-1000' } });
+  ok(Buffer.compare(sl.b, big.slice(big.length - 1000)) === 0, 'end of file (index at the end)');
+  ok(fs.readdirSync(DATA).length === filesBefore, 'nothing written to the TV storage');
+  // a piece whose answer gets lost is handed out again
+  phoneOn = false; await sleep(300);
+  var lateP = rq('GET', '/v/live1.mp4', { headers: { Range: 'bytes=0-99' } });   // cached: answers at once
+  var cached = await lateP; ok(Buffer.compare(cached.b, big.slice(0, 100)) === 0, 'recent pieces come from the small cache');
+  await rq('POST', '/api/del/live1?k=' + CODE, { lan: true });
+  var gone = await rq('GET', '/api/pull/live1?k=' + CODE, { lan: true });
+  ok(gone.st === 410, 'deleted stream tells the phone to stop');
+
   // the .wgt's own web service: Tizen requires it as a module and calls onStart
   try { process.__n30phone.server.close(); } catch (e) {}
   await sleep(200);
